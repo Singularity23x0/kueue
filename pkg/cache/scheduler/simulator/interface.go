@@ -62,6 +62,29 @@ type Factory interface {
 	NewSimulator(ctx context.Context, nodes []*corev1.Node, pods *podtracker.Tracker, options ...Option) (SchedulerSimulator, error)
 }
 
+// ClusterState allows tracking the state of the cluster and
+// creating a SchedulerSimulator based on said state,
+// snapshotted at the time of calling NewSimulator.
+type ClusterState interface {
+	// NewSimulator builds a new SchedulerSimulator
+	// using the snapshot of the currently recorded state of the cluster.
+	NewSimulator(ctx context.Context, options ...Option) (SchedulerSimulator, error)
+
+	// SyncPods updates the state of the provided Pods.
+	// New Pods are added to the state cache,
+	// while Pods that match an existing Pod reference are updated.
+	SyncPods(ctx context.Context, pods ...*corev1.Pod) error
+	// DeletePods removes all matching Nodes from the state cache.
+	DeletePods(ctx context.Context, pods ...client.ObjectKey) error
+
+	// SyncNodes updates the state of the provided Nodes.
+	// New Nodes are added to the state cache,
+	// while Nodes that match an existing Node reference are updated.
+	SyncNodes(ctx context.Context, nodes ...*corev1.Node)
+	// DeleteNodes removes all matching Nodes from the state cache.
+	DeleteNodes(ctx context.Context, nodes ...string) error
+}
+
 // SchedulerSimulator allows running simulations on a snapshotted cluster state.
 // This interface is purposed to control Kueue-WAS integration.
 type SchedulerSimulator interface {
