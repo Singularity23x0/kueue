@@ -33,6 +33,7 @@ import (
 
 type simulatorOptions struct {
 	assumedWorkloads []*kueue.Workload
+	UseShallow       bool
 }
 
 type Option func(*simulatorOptions)
@@ -44,15 +45,25 @@ func WithAssumedWorkloads(wls []*kueue.Workload) Option {
 	}
 }
 
-// AssumedWorkloads extracts the assumed workloads from the given snapshot options.
-func AssumedWorkloads(options ...Option) []*kueue.Workload {
+func UseShallowSnapshot() Option {
+	return func(o *simulatorOptions) {
+		o.UseShallow = true
+	}
+}
+
+func BuildOptions(options ...Option) *simulatorOptions {
 	opts := &simulatorOptions{}
 	for _, opt := range options {
 		if opt != nil {
 			opt(opts)
 		}
 	}
-	return opts.assumedWorkloads
+	return opts
+}
+
+// AssumedWorkloads extracts the assumed workloads from the given snapshot options.
+func AssumedWorkloads(options ...Option) []*kueue.Workload {
+	return BuildOptions(options...).assumedWorkloads
 }
 
 // Factory allows building instances of SchedulerSimulator

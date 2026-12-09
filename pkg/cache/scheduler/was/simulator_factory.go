@@ -26,8 +26,6 @@ import (
 	schedulingv1beta1 "k8s.io/api/scheduling/v1beta1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
-	"k8s.io/client-go/informers"
-	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
 	schedulerconfig "k8s.io/kubernetes/pkg/scheduler/apis/config"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -67,20 +65,7 @@ func newWASSimulatorFactory(
 	cfg *schedulerconfig.KubeSchedulerConfiguration,
 	opts ...schedLibSimulator.SimulatorOption,
 ) (*wasSimulatorFactory, error) {
-	if restConfig == nil {
-		restConfig = &rest.Config{Host: offlineHost}
-	}
-	roClient, err := schedLibSimulator.NewReadonlyClient(restConfig)
-	if err != nil {
-		return nil, err
-	}
-	// The enabled plugins read the cluster from the snapshot rather than from the
-	// informers, so back the factory with a fake client to keep the scheduler-library
-	// from watching the cluster on its own.
-	// TODO(#13534): when DRA plugins are enabled, give them the real cluster state,
-	// e.g. through a real-client informer factory or schedLibSimulator.WithSharedDRAManager.
-	informerFactory := informers.NewSharedInformerFactory(fake.NewClientset(), 0)
-	schedSim, err := schedLibSimulator.NewSchedulingSimulator(withWASLogger(ctx), cfg, roClient, informerFactory, opts...)
+	schedSim, err := newSchedulingSimulator(ctx, restConfig, cfg, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -97,38 +82,6 @@ func (s *wasSimulatorFactory) newSnapshot(
 	podGroups []*schedulingv1beta1.PodGroup,
 ) (schedLibSimulator.Simulator, error) {
 	return s.schedSim.NewClusterSnapshot(withWASLogger(ctx), pods, nodes, podGroups, nil)
-}
-
-func newWASSchedulerConfig() *schedulerconfig.KubeSchedulerConfiguration {
-	feasibilityProfile := newProfileBuilder(feasibilityProfileScheduler).
-		withQueueSort().
-		withDefaultBinder().
-		withNodeUnschedulable().
-		withTaintToleration().
-		withNodeAffinity().
-		withNodePorts().
-		withGangScheduling().
-		build()
-
-	placementProfile := newProfileBuilder(placementProfileScheduler).
-		withQueueSort().
-		withDefaultBinder().
-		withNodeUnschedulable().
-		withTaintToleration().
-		withNodeAffinity().
-		withNodePorts().
-		withGangScheduling().
-		withNodeResourcesFit(schedulerconfig.LeastAllocated).
-		withTopologyAware().
-		withDefaultPreemption(10, 100).
-		build()
-
-	return &schedulerconfig.KubeSchedulerConfiguration{
-		Profiles: []schedulerconfig.KubeSchedulerProfile{
-			feasibilityProfile,
-			placementProfile,
-		},
-	}
 }
 
 // NewWASSimulatorFactory creates the scheduler-library backed simulator factory.
