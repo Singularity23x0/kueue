@@ -91,7 +91,7 @@ type ClusterState interface {
 	// SyncNodes updates the state of the provided Nodes.
 	// New Nodes are added to the state cache,
 	// while Nodes that match an existing Node reference are updated.
-	SyncNodes(ctx context.Context, nodes ...*corev1.Node)
+	SyncNodes(ctx context.Context, nodes ...*corev1.Node) error
 	// DeleteNodes removes all matching Nodes from the state cache.
 	DeleteNodes(ctx context.Context, nodes ...string) error
 }

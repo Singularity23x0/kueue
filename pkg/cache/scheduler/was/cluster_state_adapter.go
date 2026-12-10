@@ -24,7 +24,6 @@ import (
 
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/rest"
-	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	kueue "sigs.k8s.io/kueue/apis/kueue/v1beta2"
@@ -36,12 +35,17 @@ import (
 var _ simulator.ClusterState = (*clusterStateAdapter)(nil)
 
 type clusterStateAdapter struct {
-	mainState    *schedlibstate.ClusterState
-	emptyState   *schedlibstate.ClusterState
-	shallowState *schedlibstate.ClusterState
+	mainState    *managedState
+	shallowState *managedState
+	emptyState   *managedState
 
 	nodes map[string]*v1.Node
 	pods  map[client.ObjectKey]*v1.Pod
+}
+
+type managedState struct {
+	*schedlibstate.ClusterState
+	simulateEmpty bool
 }
 
 // NewWASClusterStateAdapter returns a simulator.ClusterState serving
@@ -65,16 +69,27 @@ func NewWASClusterStateAdapter(
 		nodes: make(map[string]*v1.Node),
 		pods:  make(map[client.ObjectKey]*v1.Pod),
 	}
-	if newAdapter.mainState, err = schedSim.NewClusterState(withWASLogger(ctx)); err != nil {
+	if newAdapter.mainState, err = newManagedState(ctx, schedSim); err != nil {
 		return nil, err
 	}
-	if newAdapter.emptyState, err = schedSim.NewClusterState(withWASLogger(ctx)); err != nil {
+	if newAdapter.shallowState, err = newManagedState(ctx, schedSim); err != nil {
 		return nil, err
 	}
-	if newAdapter.shallowState, err = schedSim.NewClusterState(withWASLogger(ctx)); err != nil {
+	if newAdapter.emptyState, err = newManagedState(ctx, schedSim); err != nil {
 		return nil, err
 	}
+	newAdapter.emptyState.simulateEmpty = true
 	return newAdapter, nil
+}
+
+func newManagedState(ctx context.Context, sim *schedLibSimulator.SchedulingSimulator) (*managedState, error) {
+	clusterState, err := sim.NewClusterState(withWASLogger(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return &managedState{
+		ClusterState: clusterState,
+	}, nil
 }
 
 // NewSimulator implements [simulator.ClusterState].
@@ -84,51 +99,54 @@ func (cs *clusterStateAdapter) NewSimulator(ctx context.Context, options ...simu
 
 // SyncNodes adds/updates the state of the Nodes in both cluster state instances.
 // Nodes are identified by their Name.
-func (cs *clusterStateAdapter) SyncNodes(ctx context.Context, nodes ...*v1.Node) {
-	log := ctrl.LoggerFrom(ctx)
+func (cs *clusterStateAdapter) SyncNodes(ctx context.Context, nodes ...*v1.Node) error {
+	errs := make([]error, 0, len(nodes))
 	for _, node := range nodes {
-		oldNode, found := cs.nodes[node.Name]
-		if found {
-			cs.mainState.Cache.UpdateNode(log, oldNode, node)
-			cs.shallowState.Cache.UpdateNode(log, oldNode, node)
-			cs.emptyState.Cache.UpdateNode(log, oldNode, node)
+		oldNode := cs.nodes[node.Name]
+		if err := cs.syncNodeOnAll(ctx, oldNode, node); err == nil {
+			cs.nodes[node.Name] = node
 		} else {
-			cs.mainState.Cache.AddNode(log, node)
-			cs.shallowState.Cache.AddNode(log, node)
-			cs.emptyState.Cache.AddNode(log, node)
+			errs = append(errs, err)
 		}
-		cs.nodes[node.Name] = node
 	}
+	return errors.Join(errs...)
 }
 
 // DeleteNodes removes specified nodes form both state instances.
 func (cs *clusterStateAdapter) DeleteNodes(ctx context.Context, nodes ...string) error {
-	log := ctrl.LoggerFrom(ctx)
 	errs := make([]error, 0, len(nodes))
 	for _, nodeName := range nodes {
-		node, found := cs.nodes[nodeName]
-		if !found {
-			continue
+		node := cs.nodes[nodeName]
+		if err := cs.syncNodeOnAll(ctx, node, nil); err == nil {
+			delete(cs.nodes, nodeName)
+		} else {
+			errs = append(errs, err)
 		}
-		errs = append(
-			errs,
-			cs.mainState.Cache.RemoveNode(log, node),
-			cs.shallowState.Cache.RemoveNode(log, node),
-			cs.emptyState.Cache.RemoveNode(log, node),
-		)
-		delete(cs.nodes, nodeName)
 	}
 	return errors.Join(errs...)
+}
+
+func (cs *clusterStateAdapter) syncNodeOnAll(ctx context.Context, oldNode *v1.Node, newNode *v1.Node) error {
+	return errors.Join(
+		cs.mainState.syncNode(ctx, oldNode, newNode),
+		cs.shallowState.syncNode(ctx, oldNode, newNode),
+		cs.emptyState.syncNode(ctx, oldNode, newNode),
+	)
 }
 
 // SyncPods adds/updates the state of the Pods in both state instances.
 // The "empty" state is only updated for Pods that are not managed by Kueue.
 // It remains clean of Kueue-managed Pods.
 func (cs *clusterStateAdapter) SyncPods(ctx context.Context, pods ...*v1.Pod) error {
-	log := ctrl.LoggerFrom(ctx)
 	errs := make([]error, 0, len(pods))
 	for _, pod := range pods {
-		errs = append(errs, cs.syncPod(log, pod))
+		podKey := client.ObjectKeyFromObject(pod)
+		oldPod := cs.pods[podKey]
+		if err := cs.syncPodOnAll(ctx, oldPod, pod); err == nil {
+			cs.pods[podKey] = pod
+		} else {
+			errs = append(errs, err)
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -136,78 +154,66 @@ func (cs *clusterStateAdapter) SyncPods(ctx context.Context, pods ...*v1.Pod) er
 // DeletePods deletes specified Pods form both state instances,
 // modifying the "empty" state only for Pods that are not managed by Kueue.
 func (cs *clusterStateAdapter) DeletePods(ctx context.Context, pods ...client.ObjectKey) error {
-	log := ctrl.LoggerFrom(ctx)
 	errs := make([]error, 0, len(pods))
 	for _, podKey := range pods {
-		pod, found := cs.pods[podKey]
-		if !found {
-			continue
+		pod := cs.pods[podKey]
+		if err := cs.syncPodOnAll(ctx, pod, nil); err == nil {
+			delete(cs.pods, podKey)
+		} else {
+			errs = append(errs, err)
 		}
-		errs = append(errs, cs.removePod(log, pod))
 	}
 	return errors.Join(errs...)
 }
 
-func (cs *clusterStateAdapter) syncPod(log klog.Logger, pod *v1.Pod) error {
-	podKey := client.ObjectKeyFromObject(pod)
-	oldPod, found := cs.pods[podKey]
-	if found && managedByKueue(oldPod) == managedByKueue(pod) && oldPod.Spec.NodeName == pod.Spec.NodeName && oldPod.UID == pod.UID {
-		return cs.updatePod(log, oldPod, pod)
-	}
-	if found {
-		if err := cs.removePod(log, oldPod); err != nil {
-			return err
-		}
-	}
-	return cs.addPod(log, pod)
-}
-
-func (cs *clusterStateAdapter) updatePod(log klog.Logger, oldPod *v1.Pod, newPod *v1.Pod) error {
-	errs := []error{
-		cs.mainState.Cache.UpdatePod(log, oldPod, newPod),
-		cs.shallowState.Cache.UpdatePod(log, oldPod, newPod),
-	}
-	if !managedByKueue(oldPod) {
-		errs = append(errs, cs.emptyState.Cache.UpdatePod(log, oldPod, newPod))
-	}
-	err := errors.Join(errs...)
-	if err == nil {
-		cs.pods[client.ObjectKeyFromObject(newPod)] = newPod
-	}
-	return err
-}
-
-func (cs *clusterStateAdapter) removePod(log klog.Logger, pod *v1.Pod) error {
-	errs := []error{
-		cs.mainState.Cache.RemovePod(log, pod),
-		cs.shallowState.Cache.RemovePod(log, pod),
-	}
-	if !managedByKueue(pod) {
-		errs = append(errs, cs.emptyState.Cache.RemovePod(log, pod))
-	}
-	err := errors.Join(errs...)
-	if err == nil {
-		delete(cs.pods, client.ObjectKeyFromObject(pod))
-	}
-	return err
-}
-
-func (cs *clusterStateAdapter) addPod(log klog.Logger, pod *v1.Pod) error {
-	errs := []error{
-		cs.mainState.Cache.AddPod(log, pod),
-		cs.shallowState.Cache.AddPod(log, pod),
-	}
-	if !managedByKueue(pod) {
-		errs = append(errs, cs.emptyState.Cache.AddPod(log, pod))
-	}
-	err := errors.Join(errs...)
-	if err == nil {
-		cs.pods[client.ObjectKeyFromObject(pod)] = pod
-	}
-	return err
+func (cs *clusterStateAdapter) syncPodOnAll(ctx context.Context, oldPod *v1.Pod, newPod *v1.Pod) error {
+	return errors.Join(
+		cs.mainState.syncPod(ctx, oldPod, newPod),
+		cs.shallowState.syncPod(ctx, oldPod, newPod),
+		cs.emptyState.syncPod(ctx, oldPod, newPod),
+	)
 }
 
 func managedByKueue(pod *v1.Pod) bool {
 	wl, hasWl := pod.Annotations[kueue.WorkloadAnnotation]
 	return hasWl && wl != ""
+}
+
+func (ms *managedState) syncNode(ctx context.Context, old, new *v1.Node) (err error) {
+	log := ctrl.LoggerFrom(ctx)
+	switch {
+	case old != nil && new != nil:
+		ms.ClusterState.Cache.UpdateNode(log, old, new)
+	case old == nil && new != nil:
+		ms.ClusterState.Cache.AddNode(log, new)
+	case old != nil && new == nil:
+		err = ms.ClusterState.Cache.RemoveNode(log, old)
+	}
+	return
+}
+
+func (ms *managedState) syncPod(ctx context.Context, old, new *v1.Pod) error {
+	log := ctrl.LoggerFrom(ctx)
+	// When simulateEmpty, the manager does not track Pods managed by Kueue.
+	if ms.simulateEmpty && old != nil && managedByKueue(old) {
+		old = nil
+	}
+	if ms.simulateEmpty && new != nil && managedByKueue(new) {
+		new = nil
+	}
+	if old != nil && new != nil && old.Spec.NodeName == new.Spec.NodeName && old.UID == new.UID {
+		return ms.ClusterState.Cache.UpdatePod(log, old, new)
+	}
+
+	if old != nil {
+		if err := ms.ClusterState.Cache.RemovePod(log, old); err != nil {
+			return err
+		}
+	}
+	if new != nil {
+		if err := ms.ClusterState.Cache.AddPod(log, new); err != nil {
+			return err
+		}
+	}
+	return nil
 }
