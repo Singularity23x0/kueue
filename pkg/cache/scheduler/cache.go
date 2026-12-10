@@ -168,7 +168,8 @@ func WithLocalQueueMetrics(value *metrics.LocalQueueMetricsConfig) Option {
 // Cache keeps track of the Workloads that got admitted through ClusterQueues.
 type Cache struct {
 	sync.RWMutex
-	podsReadyCond sync.Cond
+	clusterStateMx sync.Mutex
+	podsReadyCond  sync.Cond
 
 	client                 client.Client
 	resourceFlavors        map[kueue.ResourceFlavorReference]*kueue.ResourceFlavor
@@ -283,7 +284,15 @@ func (c *Cache) WaitForPodsReady(ctx context.Context) {
 	}
 }
 
-func (c *Cache) TrackPod(ctx context.Context, pod *corev1.Pod) {
+func (c *Cache) TrackPod(ctx context.Context, pod *corev1.Pod) error {
+	c.clusterStateMx.Lock()
+	defer c.clusterStateMx.Unlock()
+
+	if features.Enabled(features.SchedulerLibraryIntegration) && c.clusterState != nil {
+		if err := c.clusterState.SyncPods(ctx, pod); err != nil {
+			return err
+		}
+	}
 	if _, ok := pod.Annotations[kueue.WorkloadAnnotation]; !ok {
 		ctrl.LoggerFrom(ctx).V(3).Info(
 			"Missing annotation on Pod object; quality of WAS simulation may be degraded",
@@ -292,10 +301,19 @@ func (c *Cache) TrackPod(ctx context.Context, pod *corev1.Pod) {
 		)
 	}
 	c.podTracker.Track(pod)
+	return nil
 }
 
-func (c *Cache) UntrackPod(ctx context.Context, key client.ObjectKey) string {
-	return c.podTracker.Untrack(key)
+func (c *Cache) UntrackPod(ctx context.Context, key client.ObjectKey) (string, error) {
+	c.clusterStateMx.Lock()
+	defer c.clusterStateMx.Unlock()
+
+	if features.Enabled(features.SchedulerLibraryIntegration) && c.clusterState != nil {
+		if err := c.clusterState.DeletePods(ctx, key); err != nil {
+			return "", err
+		}
+	}
+	return c.podTracker.Untrack(key), nil
 }
 
 // DeviceTaintRulesServed reports whether the cluster serves DeviceTaintRules, as decided
