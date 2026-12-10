@@ -93,6 +93,12 @@ func WithSimulatorFactory(s simulator.Factory) Option {
 	}
 }
 
+func WithClusterState(s simulator.ClusterState) Option {
+	return func(c *Cache) {
+		c.clusterState = s
+	}
+}
+
 func WithExcludedResourcePrefixes(excludedPrefixes []string) Option {
 	return func(c *Cache) {
 		c.workloadInfoOptions = append(c.workloadInfoOptions, workload.WithExcludedResourcePrefixes(excludedPrefixes))
@@ -196,6 +202,7 @@ type Cache struct {
 
 	podTracker       *podtracker.Tracker
 	simulatorFactory simulator.Factory
+	clusterState     simulator.ClusterState
 
 	// initialSync tracks the event sources that fill this cache, so the
 	// scheduler can wait until they have processed their initial lists.

@@ -273,6 +273,12 @@ func runWithOptions(ctx context.Context, args []string, out io.Writer, metricsCe
 			return fmt.Errorf("failed to initialize scheduling simulator: %w", err)
 		}
 		cacheOptions = append(cacheOptions, schdcache.WithSimulatorFactory(simulatorFactory))
+
+		clusterState, err := was.NewWASClusterStateAdapter(ctx, mgr.GetConfig())
+		if err != nil {
+			return fmt.Errorf("failed to initialize cluster state: %w", err)
+		}
+		cacheOptions = append(cacheOptions, schdcache.WithClusterState(clusterState))
 	}
 	if draBackedResources != nil {
 		cacheOptions = append(cacheOptions, schdcache.WithDRABackedResources(draBackedResources))
