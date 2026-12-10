@@ -2771,7 +2771,9 @@ func TestSnapshotDevicesFit(t *testing.T) {
 				cache.TASCache().SyncNode(n)
 			}
 			for _, pod := range tc.pods {
-				cache.TrackPod(ctx, pod)
+				if err := cache.TrackPod(ctx, pod); err != nil {
+					t.Fatalf("TrackPod() returned error: %v", err)
+				}
 			}
 			if len(tc.admitted) > 0 {
 				if err := cache.AddClusterQueue(ctx, utiltestingapi.MakeClusterQueue("cq").Obj()); err != nil {

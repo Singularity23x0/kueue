@@ -288,11 +288,15 @@ func runScheduleForTASCases(t *testing.T, queues []kueue.LocalQueue, now time.Ti
 					}
 					for _, pod := range tc.pods {
 						cqCache.TASCache().UpdateNonTASUsage(&pod, log)
-						cqCache.TrackPod(ctx, &pod)
+						if err := cqCache.TrackPod(ctx, &pod); err != nil {
+							t.Fatalf("TrackPod() returned error: %v", err)
+						}
 					}
 					for _, pod := range tc.tasPods {
 						cqCache.TASCache().UpdateTASPodUsage(&pod, log)
-						cqCache.TrackPod(ctx, &pod)
+						if err := cqCache.TrackPod(ctx, &pod); err != nil {
+							t.Fatalf("TrackPod() returned error: %v", err)
+						}
 					}
 					initiallyAdmittedWorkloads := sets.New[workload.Reference]()
 					for _, w := range testWls {

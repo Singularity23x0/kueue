@@ -588,7 +588,9 @@ func TestReconcileNotifiesFreedNodeOnUntrackPod(t *testing.T) {
 			}
 			wantCapacity := freeCapacity()
 			if tc.seedSimulator {
-				cache.TrackPod(ctx, runningTASPod)
+				if err := cache.TrackPod(ctx, runningTASPod); err != nil {
+					t.Fatalf("TrackPod() returned error: %v", err)
+				}
 			}
 			if tc.seedTASUsage {
 				cache.TASCache().UpdateTASPodUsage(runningTASPod, log)

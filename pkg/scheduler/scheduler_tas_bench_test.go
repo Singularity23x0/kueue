@@ -382,7 +382,9 @@ func BenchmarkSchedulerTAS(b *testing.B) {
 					cqCache.TASCache().SyncNode(&nodes[i])
 				}
 				for _, pod := range runningPods {
-					cqCache.TrackPod(ctx, pod)
+					if err := cqCache.TrackPod(ctx, pod); err != nil {
+						b.Fatalf("Failed to track pod %s: %v", pod.Name, err)
+					}
 					cqCache.TASCache().UpdateTASPodUsage(pod, log)
 				}
 				for i := range workloads {

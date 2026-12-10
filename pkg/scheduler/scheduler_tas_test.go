@@ -6866,7 +6866,9 @@ func runTASScheduleTestCases(t *testing.T, cfg tasScheduleTestConfig, cases map[
 						cqCache.TASCache().SyncNode(&tc.nodes[i])
 					}
 					for i := range tc.pods {
-						cqCache.TrackPod(ctx, &tc.pods[i])
+						if err := cqCache.TrackPod(ctx, &tc.pods[i]); err != nil {
+							t.Fatalf("TrackPod() returned error: %v", err)
+						}
 					}
 					for i := range tc.admissionChecks {
 						cqCache.AddOrUpdateAdmissionCheck(log, &tc.admissionChecks[i])
