@@ -72,6 +72,13 @@ type managedState struct {
 func NewWASClusterStateAdapter(
 	ctx context.Context,
 	restConfig *rest.Config,
+) (*clusterStateAdapter, error) {
+	return newWASClusterStateAdapter(ctx, restConfig)
+}
+
+func newWASClusterStateAdapter(
+	ctx context.Context,
+	restConfig *rest.Config,
 	opts ...schedLibSimulator.SimulatorOption,
 ) (*clusterStateAdapter, error) {
 	schedSim, err := newSchedulingSimulator(ctx, restConfig, newWASSchedulerConfig(), opts...)
