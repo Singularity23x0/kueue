@@ -21,6 +21,7 @@ package was
 import (
 	"context"
 	"errors"
+	"sync"
 
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/rest"
@@ -34,7 +35,15 @@ import (
 
 var _ simulator.ClusterState = (*clusterStateAdapter)(nil)
 
+// clusterStateAdapter manages three instances of the scheduler-library cluster state:
+// - main, representing a faithful representation of the cluster,
+// - shallow, matching main, meant to provide a separate Snapshot to be used in shallow integration,
+// - empty, representing the baseline state of the cluster without any Kueue-managed Pods present.
+// Because the state objects can be accessed only by clusterStateAdapter and under a mutex lock,
+// the states should never become out-of-sync with respect to the Nodes and Pods shared between them.
 type clusterStateAdapter struct {
+	sync.Mutex
+
 	mainState    *managedState
 	shallowState *managedState
 	emptyState   *managedState
@@ -50,12 +59,16 @@ type managedState struct {
 
 // NewWASClusterStateAdapter returns a simulator.ClusterState serving
 // as an adapter for scheduler-library's state.ClusterState.
-// The adapter holds two instances of state.ClusterState:
-//   - one to approximate the cluster, and
+// The adapter holds three instances of state.ClusterState:
+//   - two to approximate the cluster, and
 //   - one to simulate the state of the cluster without any Kueue managed workloads.
 //
+// Each is used to maintain a persistent snapshot of the state of the cluster,
+// synced on demand: two to be used by deep and shallow integration,
+// and one representing an empty cluster, to be used by both.
+//
 // The adapter considers Pods as managed by Kueue only if they hold a non-empty
-// reference to their owner Workload via kueue.WorkloadAnnotation.
+// reference to their owner Workload via the kueue.WorkloadAnnotation.
 func NewWASClusterStateAdapter(
 	ctx context.Context,
 	restConfig *rest.Config,
@@ -94,12 +107,18 @@ func newManagedState(ctx context.Context, sim *schedLibSimulator.SchedulingSimul
 
 // NewSimulator implements [simulator.ClusterState].
 func (cs *clusterStateAdapter) NewSimulator(ctx context.Context, options ...simulator.Option) (simulator.SchedulerSimulator, error) {
+	cs.Lock()
+	defer cs.Unlock()
+
 	panic("unimplemented")
 }
 
 // SyncNodes adds/updates the state of the Nodes in both cluster state instances.
 // Nodes are identified by their Name.
 func (cs *clusterStateAdapter) SyncNodes(ctx context.Context, nodes ...*v1.Node) error {
+	cs.Lock()
+	defer cs.Unlock()
+
 	errs := make([]error, 0, len(nodes))
 	for _, node := range nodes {
 		oldNode := cs.nodes[node.Name]
@@ -114,6 +133,9 @@ func (cs *clusterStateAdapter) SyncNodes(ctx context.Context, nodes ...*v1.Node)
 
 // DeleteNodes removes specified nodes form both state instances.
 func (cs *clusterStateAdapter) DeleteNodes(ctx context.Context, nodes ...string) error {
+	cs.Lock()
+	defer cs.Unlock()
+
 	errs := make([]error, 0, len(nodes))
 	for _, nodeName := range nodes {
 		node := cs.nodes[nodeName]
@@ -138,6 +160,9 @@ func (cs *clusterStateAdapter) syncNodeOnAll(ctx context.Context, oldNode *v1.No
 // The "empty" state is only updated for Pods that are not managed by Kueue.
 // It remains clean of Kueue-managed Pods.
 func (cs *clusterStateAdapter) SyncPods(ctx context.Context, pods ...*v1.Pod) error {
+	cs.Lock()
+	defer cs.Unlock()
+
 	errs := make([]error, 0, len(pods))
 	for _, pod := range pods {
 		podKey := client.ObjectKeyFromObject(pod)
@@ -154,6 +179,9 @@ func (cs *clusterStateAdapter) SyncPods(ctx context.Context, pods ...*v1.Pod) er
 // DeletePods deletes specified Pods form both state instances,
 // modifying the "empty" state only for Pods that are not managed by Kueue.
 func (cs *clusterStateAdapter) DeletePods(ctx context.Context, pods ...client.ObjectKey) error {
+	cs.Lock()
+	defer cs.Unlock()
+
 	errs := make([]error, 0, len(pods))
 	for _, podKey := range pods {
 		pod := cs.pods[podKey]
@@ -172,11 +200,6 @@ func (cs *clusterStateAdapter) syncPodOnAll(ctx context.Context, oldPod *v1.Pod,
 		cs.shallowState.syncPod(ctx, oldPod, newPod),
 		cs.emptyState.syncPod(ctx, oldPod, newPod),
 	)
-}
-
-func managedByKueue(pod *v1.Pod) bool {
-	wl, hasWl := pod.Annotations[kueue.WorkloadAnnotation]
-	return hasWl && wl != ""
 }
 
 func (ms *managedState) syncNode(ctx context.Context, old, new *v1.Node) (err error) {
@@ -216,4 +239,9 @@ func (ms *managedState) syncPod(ctx context.Context, old, new *v1.Pod) error {
 		}
 	}
 	return nil
+}
+
+func managedByKueue(pod *v1.Pod) bool {
+	wl, hasWl := pod.Annotations[kueue.WorkloadAnnotation]
+	return hasWl && wl != ""
 }
