@@ -36,13 +36,13 @@ import (
 var _ simulator.ClusterState = (*clusterStateAdapter)(nil)
 
 // clusterStateAdapter manages three instances of the scheduler-library cluster state:
-// - main, representing a faithful representation of the cluster,
+// - main, providing a faithful representation of the cluster,
 // - shallow, matching main, meant to provide a separate Snapshot to be used in shallow integration,
 // - empty, representing the baseline state of the cluster without any Kueue-managed Pods present.
 // Because the state objects can be accessed only by clusterStateAdapter and under a mutex lock,
 // the states should never become out-of-sync with respect to the Nodes and Pods shared between them.
 type clusterStateAdapter struct {
-	sync.Mutex
+	mx sync.Mutex
 
 	mainState    *managedState
 	shallowState *managedState
@@ -61,7 +61,7 @@ type managedState struct {
 // as an adapter for scheduler-library's state.ClusterState.
 // The adapter holds three instances of state.ClusterState:
 //   - two to approximate the cluster, and
-//   - one to simulate the state of the cluster without any Kueue managed workloads.
+//   - one to simulate the state of the cluster without any Kueue-managed workloads.
 //
 // Each is used to maintain a persistent snapshot of the state of the cluster,
 // synced on demand: two to be used by deep and shallow integration,
@@ -105,19 +105,18 @@ func newManagedState(ctx context.Context, sim *schedLibSimulator.SchedulingSimul
 	}, nil
 }
 
-// NewSimulator implements [simulator.ClusterState].
 func (cs *clusterStateAdapter) NewSimulator(ctx context.Context, options ...simulator.Option) (simulator.SchedulerSimulator, error) {
-	cs.Lock()
-	defer cs.Unlock()
+	cs.mx.Lock()
+	defer cs.mx.Unlock()
 
 	panic("unimplemented")
 }
 
-// SyncNodes adds/updates the state of the Nodes in both cluster state instances.
+// SyncNodes adds/updates the state of the Nodes in all cluster state instances.
 // Nodes are identified by their Name.
 func (cs *clusterStateAdapter) SyncNodes(ctx context.Context, nodes ...*v1.Node) error {
-	cs.Lock()
-	defer cs.Unlock()
+	cs.mx.Lock()
+	defer cs.mx.Unlock()
 
 	errs := make([]error, 0, len(nodes))
 	for _, node := range nodes {
@@ -131,10 +130,10 @@ func (cs *clusterStateAdapter) SyncNodes(ctx context.Context, nodes ...*v1.Node)
 	return errors.Join(errs...)
 }
 
-// DeleteNodes removes specified nodes form both state instances.
+// DeleteNodes removes the specified Nodes from all cluster state instances.
 func (cs *clusterStateAdapter) DeleteNodes(ctx context.Context, nodes ...string) error {
-	cs.Lock()
-	defer cs.Unlock()
+	cs.mx.Lock()
+	defer cs.mx.Unlock()
 
 	errs := make([]error, 0, len(nodes))
 	for _, nodeName := range nodes {
@@ -156,12 +155,12 @@ func (cs *clusterStateAdapter) syncNodeOnAll(ctx context.Context, oldNode *v1.No
 	)
 }
 
-// SyncPods adds/updates the state of the Pods in both state instances.
-// The "empty" state is only updated for Pods that are not managed by Kueue.
+// SyncPods adds/updates the state of the Pods in all cluster state instances.
+// The "empty" state only tracks Pods that are not managed by Kueue.
 // It remains clean of Kueue-managed Pods.
 func (cs *clusterStateAdapter) SyncPods(ctx context.Context, pods ...*v1.Pod) error {
-	cs.Lock()
-	defer cs.Unlock()
+	cs.mx.Lock()
+	defer cs.mx.Unlock()
 
 	errs := make([]error, 0, len(pods))
 	for _, pod := range pods {
@@ -176,11 +175,11 @@ func (cs *clusterStateAdapter) SyncPods(ctx context.Context, pods ...*v1.Pod) er
 	return errors.Join(errs...)
 }
 
-// DeletePods deletes specified Pods form both state instances,
+// DeletePods deletes the specified Pods from all cluster state instances,
 // modifying the "empty" state only for Pods that are not managed by Kueue.
 func (cs *clusterStateAdapter) DeletePods(ctx context.Context, pods ...client.ObjectKey) error {
-	cs.Lock()
-	defer cs.Unlock()
+	cs.mx.Lock()
+	defer cs.mx.Unlock()
 
 	errs := make([]error, 0, len(pods))
 	for _, podKey := range pods {
@@ -235,6 +234,12 @@ func (ms *managedState) syncPod(ctx context.Context, old, new *v1.Pod) error {
 	}
 	if new != nil {
 		if err := ms.ClusterState.Cache.AddPod(log, new); err != nil {
+			if old != nil {
+				// Re-adding old should never fail due to
+				// - ClusterState access restrictions on clusterStateAdapter,
+				// - the fact that at this point the removal of old has succeeded.
+				err = errors.Join(err, ms.ClusterState.Cache.AddPod(log, old))
+			}
 			return err
 		}
 	}
