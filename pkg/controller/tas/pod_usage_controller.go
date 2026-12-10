@@ -134,16 +134,22 @@ func (r *PodUsageReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 		if removedNode := r.cache.TASCache().DeleteTASPodUsageByKey(req.NamespacedName, log); removedNode != "" {
 			r.notifyFreedNode(removedNode)
 		}
-		if removedNode := r.cache.UntrackPod(ctx, req.NamespacedName); removedNode != "" {
+		if removedNode, err := r.cache.UntrackPod(ctx, req.NamespacedName); err != nil {
+			return ctrl.Result{}, err
+		} else if removedNode != "" {
 			r.notifyFreedNode(removedNode)
 		}
 		return ctrl.Result{}, nil
 	}
 
 	if isScheduledAndRunning(&pod) {
-		r.cache.TrackPod(ctx, &pod)
+		if err := r.cache.TrackPod(ctx, &pod); err != nil {
+			return ctrl.Result{}, err
+		}
 	} else {
-		if removedNode := r.cache.UntrackPod(ctx, req.NamespacedName); removedNode != "" {
+		if removedNode, err := r.cache.UntrackPod(ctx, req.NamespacedName); err != nil {
+			return ctrl.Result{}, err
+		} else if removedNode != "" {
 			r.notifyFreedNode(removedNode)
 		}
 	}
