@@ -621,3 +621,170 @@ func TestReconcileNotifiesFreedNodeOnUntrackPod(t *testing.T) {
 		})
 	}
 }
+
+type fakeClusterState struct {
+	pods      map[client.ObjectKey]*corev1.Pod
+	syncErr   error
+	deleteErr error
+}
+
+var _ simulator.ClusterState = (*fakeClusterState)(nil)
+
+func newFakeClusterState() *fakeClusterState {
+	return &fakeClusterState{
+		pods: make(map[client.ObjectKey]*corev1.Pod),
+	}
+}
+
+func (f *fakeClusterState) NewSimulator(context.Context, ...simulator.Option) (simulator.SchedulerSimulator, error) {
+	return nil, nil
+}
+
+func (f *fakeClusterState) SyncPods(_ context.Context, pods ...*corev1.Pod) error {
+	if f.syncErr != nil {
+		return f.syncErr
+	}
+	for _, p := range pods {
+		f.pods[client.ObjectKeyFromObject(p)] = p.DeepCopy()
+	}
+	return nil
+}
+
+func (f *fakeClusterState) DeletePods(_ context.Context, keys ...client.ObjectKey) error {
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
+	for _, k := range keys {
+		delete(f.pods, k)
+	}
+	return nil
+}
+
+func (f *fakeClusterState) SyncNodes(context.Context, ...*corev1.Node) error {
+	return nil
+}
+
+func (f *fakeClusterState) DeleteNodes(context.Context, ...string) error {
+	return nil
+}
+
+func TestPodUsageReconciler_ClusterStateSync(t *testing.T) {
+	features.SetFeatureGateDuringTest(t, features.SchedulerLibraryIntegration, true)
+
+	podKey := types.NamespacedName{Namespace: "default", Name: "pod-a"}
+	runningManagedPod := testingpod.MakePod(podKey.Name, podKey.Namespace).
+		UID("uid-a").
+		NodeName("node-a").
+		Annotation(kueue.WorkloadAnnotation, "wl-1").
+		StatusPhase(corev1.PodRunning).
+		Request(corev1.ResourceCPU, "1").
+		Obj()
+	runningUnmanagedPod := testingpod.MakePod(podKey.Name, podKey.Namespace).
+		UID("uid-a").
+		NodeName("node-a").
+		StatusPhase(corev1.PodRunning).
+		Request(corev1.ResourceCPU, "1").
+		Obj()
+	pendingPod := testingpod.MakePod(podKey.Name, podKey.Namespace).
+		UID("uid-a").
+		StatusPhase(corev1.PodPending).
+		Obj()
+	succeededPod := testingpod.MakePod(podKey.Name, podKey.Namespace).
+		UID("uid-a").
+		NodeName("node-a").
+		StatusPhase(corev1.PodSucceeded).
+		Obj()
+
+	cases := map[string]struct {
+		seedPod                 *corev1.Pod
+		objects                 []client.Object
+		syncErr                 error
+		deleteErr               error
+		wantErr                 bool
+		wantInCS                bool
+		wantPendingRequeueNodes sets.Set[string]
+	}{
+		"running managed pod is synced to ClusterState": {
+			objects:  []client.Object{runningManagedPod},
+			wantInCS: true,
+		},
+		"running unmanaged pod is synced to ClusterState": {
+			objects:  []client.Object{runningUnmanagedPod},
+			wantInCS: true,
+		},
+		"unscheduled pod is deleted from ClusterState": {
+			seedPod:                 runningManagedPod,
+			objects:                 []client.Object{pendingPod},
+			wantInCS:                false,
+			wantPendingRequeueNodes: sets.New("node-a"),
+		},
+		"terminated pod is deleted from ClusterState": {
+			seedPod:                 runningManagedPod,
+			objects:                 []client.Object{succeededPod},
+			wantInCS:                false,
+			wantPendingRequeueNodes: sets.New("node-a"),
+		},
+		"not-found pod is deleted from ClusterState": {
+			seedPod:                 runningManagedPod,
+			wantInCS:                false,
+			wantPendingRequeueNodes: sets.New("node-a"),
+		},
+		"SyncPods error returns error and does not add pod to ClusterState": {
+			objects:  []client.Object{runningManagedPod},
+			syncErr:  errors.New("sync failed"),
+			wantErr:  true,
+			wantInCS: false,
+		},
+		"DeletePods error on terminated pod returns error and keeps pod in ClusterState": {
+			seedPod:   runningManagedPod,
+			objects:   []client.Object{succeededPod},
+			deleteErr: errors.New("delete failed"),
+			wantErr:   true,
+			wantInCS:  true,
+		},
+		"DeletePods error on not-found pod returns error and keeps pod in ClusterState": {
+			seedPod:   runningManagedPod,
+			deleteErr: errors.New("delete failed"),
+			wantErr:   true,
+			wantInCS:  true,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			cl := utiltesting.NewClientBuilder().WithObjects(tc.objects...).Build()
+			fakeCS := newFakeClusterState()
+			cache := schdcache.New(cl, schdcache.WithClusterState(fakeCS))
+			r := newPodUsageReconciler(cl, nil, cache, nil)
+
+			if tc.seedPod != nil {
+				if err := cache.TrackPod(ctx, tc.seedPod); err != nil {
+					t.Fatalf("TrackPod(seed) unexpected error: %v", err)
+				}
+			}
+			fakeCS.syncErr = tc.syncErr
+			fakeCS.deleteErr = tc.deleteErr
+
+			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: podKey})
+			if tc.wantErr && err == nil {
+				t.Fatal("Reconcile() expected error, got nil")
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("Reconcile() unexpected error: %v", err)
+			}
+
+			_, exists := fakeCS.pods[podKey]
+			if exists != tc.wantInCS {
+				t.Errorf("clusterState has pod = %t, want %t", exists, tc.wantInCS)
+			}
+			wantPending := tc.wantPendingRequeueNodes
+			if wantPending == nil {
+				wantPending = sets.New[string]()
+			}
+			if !r.pending.nodes.Equal(wantPending) {
+				t.Errorf("pendingRequeueNodes = %v, want %v", r.pending.nodes, wantPending)
+			}
+		})
+	}
+}
