@@ -186,6 +186,7 @@ func (p *wasPlanner) scheduleWithPreemption(
 			pods,
 			simulator.WithPreemptionCandidates(strategy.Candidates()),
 			simulator.WithPreemptionFilter(&strategy),
+			simulator.WithPreemptionOnly(true),
 		)
 		strategy.Reset()
 		if err != nil {

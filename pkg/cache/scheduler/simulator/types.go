@@ -123,6 +123,10 @@ type ScheduleOptions struct {
 	// already been established as preemption targets/victims.
 	// The list should never contain duplicate keys.
 	CommittedPreemptionVictims []workload.Reference
+	// PreemptionOnly skips initial no-preemption placement passes and directly
+	// evaluates preemption over PreemptionCandidates. Cannot be combined with
+	// SimulateEmpty.
+	PreemptionOnly bool
 }
 
 type ScheduleOption func(*ScheduleOptions)
@@ -170,6 +174,14 @@ func WithSimulateEmpty(simulateEmpty bool) ScheduleOption {
 func WithCommittedPreemptionVictims(targets []workload.Reference) ScheduleOption {
 	return func(opts *ScheduleOptions) {
 		opts.CommittedPreemptionVictims = targets
+	}
+}
+
+// WithPreemptionOnly configures the simulator to skip the initial no-preemption
+// scheduling pass and directly evaluate preemption over PreemptionCandidates.
+func WithPreemptionOnly(preemptionOnly bool) ScheduleOption {
+	return func(opts *ScheduleOptions) {
+		opts.PreemptionOnly = preemptionOnly
 	}
 }
 

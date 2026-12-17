@@ -85,6 +85,7 @@ var errSimulator = errors.New("simulator failure")
 type scheduleWorkloadCall struct {
 	consumedCandidates []workload.Reference
 	simulateEmpty      bool
+	preemptionOnly     bool
 }
 
 // simulationStep scripts a single ScheduleWorkload call in testSimulator.
@@ -171,6 +172,7 @@ func (s *testSimulator) ScheduleWorkload(_ context.Context, pods []*corev1.Pod, 
 	s.receivedCalls = append(s.receivedCalls, scheduleWorkloadCall{
 		consumedCandidates: consumedCandidates,
 		simulateEmpty:      scheduleOpts.SimulateEmpty,
+		preemptionOnly:     scheduleOpts.PreemptionOnly,
 	})
 	return simulator.SchedulingResult{
 		PodPlacements:     step.podPlacements,
@@ -509,7 +511,7 @@ func TestPlan(t *testing.T) {
 			wantMode: flavorassigner.Preempt,
 			wantFit:  true,
 			wantCalls: []scheduleWorkloadCall{
-				{consumedCandidates: []workload.Reference{workload.NewReference(testNamespace, victimName)}},
+				{consumedCandidates: []workload.Reference{workload.NewReference(testNamespace, victimName)}, preemptionOnly: true},
 			},
 			wantPreemptionTargets: []workload.Reference{workload.NewReference(testNamespace, victimName)},
 			wantPodSets: []flavorassigner.PodSetAssignment{{
@@ -536,7 +538,7 @@ func TestPlan(t *testing.T) {
 			wantMode: flavorassigner.Preempt,
 			wantErrs: []string{`preempted workload "default/unknown-victim" is not a candidate in this preemption strategy`},
 			wantCalls: []scheduleWorkloadCall{
-				{consumedCandidates: []workload.Reference{workload.NewReference(testNamespace, victimName)}},
+				{consumedCandidates: []workload.Reference{workload.NewReference(testNamespace, victimName)}, preemptionOnly: true},
 			},
 			wantPodSets: []flavorassigner.PodSetAssignment{{
 				Name:   kueue.DefaultPodSetName,
@@ -560,7 +562,7 @@ func TestPlan(t *testing.T) {
 			wantMode: flavorassigner.Preempt,
 			wantFit:  true,
 			wantCalls: []scheduleWorkloadCall{
-				{consumedCandidates: []workload.Reference{workload.NewReference(testNamespace, victimName)}},
+				{consumedCandidates: []workload.Reference{workload.NewReference(testNamespace, victimName)}, preemptionOnly: true},
 			},
 			wantPreemptionTargets: []workload.Reference{workload.NewReference(testNamespace, victimName)},
 			wantPodSets: []flavorassigner.PodSetAssignment{{
@@ -587,7 +589,7 @@ func TestPlan(t *testing.T) {
 			wantMode: flavorassigner.Preempt,
 			wantFit:  false,
 			wantCalls: []scheduleWorkloadCall{
-				{consumedCandidates: []workload.Reference{workload.NewReference(testNamespace, victimName)}},
+				{consumedCandidates: []workload.Reference{workload.NewReference(testNamespace, victimName)}, preemptionOnly: true},
 				{simulateEmpty: true},
 			},
 			wantPodSets: []flavorassigner.PodSetAssignment{{
@@ -615,7 +617,7 @@ func TestPlan(t *testing.T) {
 			wantNoFitReason:         kueue.WorkloadQuotaReservedReasonSimulationFailed,
 			wantResolvedNoFitReason: kueue.WorkloadQuotaReservedReasonSimulationFailed,
 			wantCalls: []scheduleWorkloadCall{
-				{consumedCandidates: []workload.Reference{workload.NewReference(testNamespace, victimName)}},
+				{consumedCandidates: []workload.Reference{workload.NewReference(testNamespace, victimName)}, preemptionOnly: true},
 				{simulateEmpty: true},
 			},
 			wantPodSets: []flavorassigner.PodSetAssignment{{
@@ -648,7 +650,7 @@ func TestPlan(t *testing.T) {
 			wantFit:  true,
 			wantCalls: []scheduleWorkloadCall{
 				{},
-				{consumedCandidates: []workload.Reference{workload.NewReference(testNamespace, victimName)}},
+				{consumedCandidates: []workload.Reference{workload.NewReference(testNamespace, victimName)}, preemptionOnly: true},
 			},
 			wantPreemptionTargets: []workload.Reference{workload.NewReference(testNamespace, victimName)},
 			wantPodSets: []flavorassigner.PodSetAssignment{{
@@ -678,7 +680,7 @@ func TestPlan(t *testing.T) {
 			wantFit:  false,
 			wantCalls: []scheduleWorkloadCall{
 				{},
-				{consumedCandidates: []workload.Reference{workload.NewReference(testNamespace, victimName)}},
+				{consumedCandidates: []workload.Reference{workload.NewReference(testNamespace, victimName)}, preemptionOnly: true},
 				{simulateEmpty: true},
 			},
 			wantPodSets: []flavorassigner.PodSetAssignment{{
@@ -1365,12 +1367,14 @@ func TestPlan_PreemptionStrategies(t *testing.T) {
 					consumedCandidates: []workload.Reference{
 						workload.NewReference(testNamespace, "victim-low"),
 					},
+					preemptionOnly: true,
 				},
 				{
 					consumedCandidates: []workload.Reference{
 						workload.NewReference(testNamespace, "victim-cohort"),
 						workload.NewReference(testNamespace, "victim-low"),
 					},
+					preemptionOnly: true,
 				},
 			},
 			wantPreemptionTargets: []workload.Reference{
@@ -1420,6 +1424,7 @@ func TestPlan_PreemptionStrategies(t *testing.T) {
 					consumedCandidates: []workload.Reference{
 						workload.NewReference(testNamespace, "borrower-low"),
 					},
+					preemptionOnly: true,
 				},
 			},
 			wantPreemptionTargets: []workload.Reference{
@@ -1469,6 +1474,7 @@ func TestPlan_PreemptionStrategies(t *testing.T) {
 						workload.NewReference(testNamespace, "borrower-low"),
 						workload.NewReference(testNamespace, "borrower-mid"),
 					},
+					preemptionOnly: true,
 				},
 			},
 			wantPreemptionTargets: []workload.Reference{
@@ -1527,6 +1533,7 @@ func TestPlan_PreemptionStrategies(t *testing.T) {
 						workload.NewReference(testNamespace, "a-small"),
 						workload.NewReference(testNamespace, "b-hero"),
 					},
+					preemptionOnly: true,
 				},
 				{simulateEmpty: true},
 			},

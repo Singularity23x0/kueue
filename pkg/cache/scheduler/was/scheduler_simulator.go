@@ -20,6 +20,7 @@ package was
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"iter"
 	"sync"
@@ -192,13 +193,27 @@ func (s *wasSimulator) Simulate(ctx context.Context, fn func()) error {
 
 func (s *wasSimulator) ScheduleWorkload(ctx context.Context, workloadPods []*corev1.Pod, opts ...simulator.ScheduleOption) simulator.SchedulingResult {
 	scheduleOpts := simulator.BuildScheduleOptions(opts...)
+	if scheduleOpts.SimulateEmpty && scheduleOpts.PreemptionOnly {
+		return simulator.SchedulingResult{Error: errors.New("PreemptionOnly cannot be combined with SimulateEmpty")}
+	}
 
 	cluster, err := s.clusterForSchedule(ctx, scheduleOpts)
 	if err != nil {
 		return simulator.SchedulingResult{Error: err}
 	}
 
-	wasResult := cluster.ScheduleWorkload(withWASLogger(ctx), copyWithPlacementScheduler(workloadPods...), s.buildScheduleWorkloadOptions(scheduleOpts))
+	wasCtx := withWASLogger(ctx)
+	copiedPods := copyWithPlacementScheduler(workloadPods...)
+	libOpts := s.buildScheduleWorkloadOptions(scheduleOpts)
+	if scheduleOpts.PreemptionOnly && len(scheduleOpts.CommittedPreemptionVictims) == 0 {
+		if snap, ok := cluster.(*schedlib.ClusterSnapshot); ok {
+			if wasResult, ok := scheduleWorkloadPreemptionOnly(wasCtx, snap, copiedPods, libOpts); ok {
+				return toSchedulingResult(workloadPods, wasResult)
+			}
+		}
+	}
+
+	wasResult := cluster.ScheduleWorkload(wasCtx, copiedPods, libOpts)
 	return toSchedulingResult(workloadPods, wasResult)
 }
 
