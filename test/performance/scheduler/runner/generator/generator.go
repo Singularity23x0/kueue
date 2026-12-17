@@ -76,6 +76,7 @@ type QueuesSet struct {
 	DeviceBorrowingLimit string                    `json:"deviceBorrowingLimit"` // for DRA
 	LocalQueuesCount     int                       `json:"localQueuesCount"`     // LocalQueues per ClusterQueue, default 1; workloads are spread round-robin
 	AdmissionMode        kueue.AdmissionMode       `json:"admissionMode"`        // e.g. UsageBasedAdmissionFairSharing
+	AssignmentPlanner    string                    `json:"assignmentPlanner"`    // optional preferred-assignment-planner annotation value
 	WorkloadsSets        []WorkloadsSet            `json:"workloadsSets"`
 }
 
@@ -310,6 +311,9 @@ func generateQueue(ctx context.Context, c client.Client, qSet QueuesSet, cohortN
 		Label(CleanupLabel, "true")
 	if qSet.AdmissionMode != "" {
 		cqBuilder = cqBuilder.AdmissionMode(qSet.AdmissionMode)
+	}
+	if qSet.AssignmentPlanner != "" {
+		cqBuilder = cqBuilder.Annotation(kueue.PreferredAssignmentPlannerAnnotation, qSet.AssignmentPlanner)
 	}
 	cq := cqBuilder.Obj()
 	err := c.Create(ctx, cq)

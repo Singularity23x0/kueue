@@ -1,0 +1,107 @@
+# WAS Deep Integration Fit-Demoted TAS Performance Configuration (Suite 2b)
+#
+# Uses the same 640-node topology (1 block x 10 racks x 64 nodes) as configs/tas,
+# with 1 CPU per node (640 CPU cluster-wide, 64 CPU/rack) and nominalQuota: 10000
+# so every workload enters wasPlanner with M0 == Fit (quota never blocks).
+#
+# Phase 1 (initialDelayMs: 0) fills all 10 racks with long-lived priority-50
+# workloads; Phase 2 (initialDelayMs: 6000) submits higher-priority (100/200)
+# required/balanced rack workloads onto the physically saturated cluster, forcing
+# Call Site 1 placement failures that demote M0 == Fit -> Preempt and trigger
+# Call Site 2 preemption with MayFit() == true at 0 victims.
+
+topology:
+  name: "default-topology"
+  levels:
+    - name: block
+      count: 1
+      nodeLabel: "cloud.provider.com/topology-block"
+    - name: rack
+      count: 10
+      nodeLabel: "cloud.provider.com/topology-rack"
+    - name: node
+      count: 64
+      nodeLabel: "kubernetes.io/hostname"
+      capacity:
+        cpu: "1"
+        memory: "16Gi"
+
+resourceFlavor:
+  name: "tas-flavor"
+  nodeLabel: "tas-node-group"
+  topologyName: "default-topology"
+
+cohorts:
+  - className: cohort
+    count: 1
+    queuesSets:
+    - className: cq
+      count: 1
+      nominalQuota: "10000"
+      withinClusterQueue: LowerPriority
+      assignmentPlanner: "KubeSchedulerDeepIntegration"
+      workloadsSets:
+      # Low-priority filler workloads: 8 pods x 1 CPU = 8 nodes each (80 fill all 640 nodes)
+      - count: 250
+        initialDelayMs: 0
+        creationIntervalMs: 80
+        workloads:
+        - className: low-required-rack
+          runtimeMs: 12000
+          priority: 50
+          request: "1"
+          podCount: 8
+          tasConstraint: "required"
+          tasLevel: "cloud.provider.com/topology-rack"
+
+      - count: 250
+        initialDelayMs: 0
+        creationIntervalMs: 80
+        workloads:
+        - className: low-balanced-rack
+          runtimeMs: 12000
+          priority: 50
+          request: "1"
+          podCount: 8
+          tasConstraint: "balanced"
+          tasLevel: "cloud.provider.com/topology-rack"
+          sliceSize: 4
+
+      # Medium-priority preemptors: 16 pods x 1 CPU = 16 nodes (25% of a rack)
+      - count: 150
+        initialDelayMs: 6000
+        creationIntervalMs: 200
+        workloads:
+        - className: medium-required-rack
+          runtimeMs: 4000
+          priority: 100
+          request: "1"
+          podCount: 16
+          tasConstraint: "required"
+          tasLevel: "cloud.provider.com/topology-rack"
+
+      # High-priority preemptors: 32 pods x 1 CPU = 32 nodes (50% of a rack)
+      - count: 100
+        initialDelayMs: 8000
+        creationIntervalMs: 300
+        workloads:
+        - className: high-required-rack
+          runtimeMs: 3000
+          priority: 200
+          request: "1"
+          podCount: 32
+          tasConstraint: "required"
+          tasLevel: "cloud.provider.com/topology-rack"
+
+      - count: 100
+        initialDelayMs: 8000
+        creationIntervalMs: 300
+        workloads:
+        - className: high-balanced-rack
+          runtimeMs: 3000
+          priority: 200
+          request: "1"
+          podCount: 32
+          tasConstraint: "balanced"
+          tasLevel: "cloud.provider.com/topology-rack"
+          sliceSize: 8

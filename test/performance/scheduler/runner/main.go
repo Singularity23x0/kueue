@@ -78,6 +78,7 @@ var (
 	enableTAS            = flag.Bool("enableTAS", false, "enable TAS controllers and indexers in minimalkueue")
 	enableDRA            = flag.Bool("enableDRA", false, "enable the DRA device feasibility check in minimalkueue")
 	enableAFS            = flag.Bool("enableAdmissionFairSharing", false, "set the admissionFairSharing config in minimalkueue")
+	enableWASDeep        = flag.Bool("enableWASDeep", false, "enable WAS deep integration feature gates in minimalkueue")
 	workloadConcurrency  = flag.Int("workloadConcurrency", 5, "maximum number of concurrent Workload reconciles in minimalkueue")
 	cpuProfileStartDelay = flag.Duration("cpuProfileStartDelay", 0, "delay before the first scheduled CPU profile")
 	cpuProfileCount      = flag.Int("cpuProfileCount", 0, "number of scheduled CPU profiles")
@@ -190,6 +191,7 @@ func main() {
 			enableTAS:            *enableTAS,
 			enableDRA:            *enableDRA,
 			enableAFS:            *enableAFS,
+			enableWASDeep:        *enableWASDeep,
 			qps:                  *qps,
 			burst:                *burst,
 			workloadConcurrency:  *workloadConcurrency,
@@ -295,7 +297,7 @@ type minimalKueueConfig struct {
 	withCPUProf, withMemProfile, withLogs, logToFile             bool
 	cpuProfileStartDelay, cpuProfileDuration, cpuProfileInterval time.Duration
 	cpuProfileCount, logLevel                                    int
-	enableTAS, enableDRA, enableAFS                              bool
+	enableTAS, enableDRA, enableAFS, enableWASDeep               bool
 	qps                                                          float64
 	burst, workloadConcurrency, metricsPort                      int
 }
@@ -358,6 +360,9 @@ func runCommand(ctx context.Context, cfg minimalKueueConfig, errCh chan<- error,
 	}
 	if cfg.enableAFS {
 		cmd.Args = append(cmd.Args, "--enableAdmissionFairSharing")
+	}
+	if cfg.enableWASDeep {
+		cmd.Args = append(cmd.Args, "--enableWASDeep")
 	}
 	if cfg.qps > 0 {
 		cmd.Args = append(cmd.Args, "--qps", strconv.FormatFloat(cfg.qps, 'f', -1, 64))

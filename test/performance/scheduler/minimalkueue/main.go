@@ -37,6 +37,7 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	utilfeature "k8s.io/apiserver/pkg/util/feature"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	kubefeatures "k8s.io/kubernetes/pkg/features"
 	ctrl "sigs.k8s.io/controller-runtime"
 	crconfig "sigs.k8s.io/controller-runtime/pkg/config"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
@@ -56,8 +57,9 @@ var (
 
 	metricsPort = flag.Int("metricsPort", 0, "metrics serving port")
 
-	enableTAS = flag.Bool("enableTAS", false, "enable TAS controllers and indexers")
-	enableDRA = flag.Bool("enableDRA", false, "enable the DRA device feasibility check and map the generated DeviceClass to quota")
+	enableTAS     = flag.Bool("enableTAS", false, "enable TAS controllers and indexers")
+	enableDRA     = flag.Bool("enableDRA", false, "enable the DRA device feasibility check and map the generated DeviceClass to quota")
+	enableWASDeep = flag.Bool("enableWASDeep", false, "enable SchedulerLibraryIntegration, SchedulerLibraryDeepIntegration, and K8s WAS feature gates")
 
 	enableAdmissionFairSharing = flag.Bool("enableAdmissionFairSharing", false, "set the admissionFairSharing config so ClusterQueues with UsageBasedAdmissionFairSharing use it")
 
@@ -199,6 +201,18 @@ func run() int {
 	}()
 
 	cfg := &configapi.Configuration{}
+	if *enableWASDeep {
+		if err := utilfeature.DefaultMutableFeatureGate.SetFromMap(map[string]bool{
+			string(features.SchedulerLibraryIntegration):         true,
+			string(features.SchedulerLibraryDeepIntegration):     true,
+			string(kubefeatures.GenericWorkload):                 true,
+			string(kubefeatures.TopologyAwareWorkloadScheduling): true,
+			string(kubefeatures.CompositePodGroup):               true,
+		}); err != nil {
+			log.Error(err, "Unable to enable WAS deep integration feature gates")
+			return 1
+		}
+	}
 	if *enableDRA {
 		if err := utilfeature.DefaultMutableFeatureGate.SetFromMap(map[string]bool{string(features.KueueDRADeviceFeasibility): true}); err != nil {
 			log.Error(err, "Unable to enable the DRA device feasibility check")
