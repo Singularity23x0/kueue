@@ -307,16 +307,19 @@ func BenchmarkSchedulerTAS(b *testing.B) {
 					ps.Request(corev1.ResourceName(fmt.Sprintf("example.com/res-%d", r)), cpuReqStr)
 				}
 
+				podCount := int64(len(placed))
+				totalCPUStr := strconv.FormatInt(cpuReq*podCount, 10)
+				totalRAMStr := fmt.Sprintf("%dGi", ramReq*podCount)
 				psa := utiltestingapi.MakePodSetAssignment("main").
-					Assignment(corev1.ResourceCPU, flavorName, cpuReqStr).
-					Assignment(corev1.ResourceMemory, flavorName, fmt.Sprintf("%dGi", ramReq)).
+					Assignment(corev1.ResourceCPU, flavorName, totalCPUStr).
+					Assignment(corev1.ResourceMemory, flavorName, totalRAMStr).
 					TopologyAssignment(ta.Obj())
 				for r := 2; r < numResources; r++ {
-					psa.Assignment(corev1.ResourceName(fmt.Sprintf("example.com/res-%d", r)), flavorName, cpuReqStr)
+					psa.Assignment(corev1.ResourceName(fmt.Sprintf("example.com/res-%d", r)), flavorName, totalCPUStr)
 				}
 				if numDevices > 0 {
 					ps.ResourceClaimTemplate("gpu", "gpu-one")
-					psa.Assignment("example.com/gpu", flavorName, "1")
+					psa.Assignment("example.com/gpu", flavorName, strconv.FormatInt(podCount, 10))
 				}
 
 				wl := utiltestingapi.MakeWorkload(fmt.Sprintf("wl-%d", wlIdx), "default").

@@ -30,6 +30,7 @@ import (
 	featuregatetesting "k8s.io/component-base/featuregate/testing"
 	"k8s.io/klog/v2"
 	kubefeatures "k8s.io/kubernetes/pkg/features"
+	ctrl "sigs.k8s.io/controller-runtime"
 
 	kueue "sigs.k8s.io/kueue/apis/kueue/v1beta2"
 	"sigs.k8s.io/kueue/pkg/cache/scheduler/podtracker"
@@ -66,7 +67,8 @@ func BenchmarkPreemptionDirect(b *testing.B) {
 		requestedPods = 200
 	)
 
-	ctx := b.Context()
+	ctrl.SetLogger(logr.Discard())
+	ctx := ctrl.LoggerInto(klog.NewContext(b.Context(), logr.Discard()), logr.Discard())
 	nodes := make([]*corev1.Node, totalNodes)
 	for i := range totalNodes {
 		host := fmt.Sprintf("node-%d", i)
@@ -116,7 +118,7 @@ func BenchmarkPreemptionDirect(b *testing.B) {
 			Obj())
 	}
 
-	factory, err := NewWASSimulatorFactory(klog.NewContext(ctx, logr.Discard()), nil)
+	factory, err := NewWASSimulatorFactory(ctx, nil)
 	if err != nil {
 		b.Fatalf("NewWASSimulatorFactory failed: %v", err)
 	}
